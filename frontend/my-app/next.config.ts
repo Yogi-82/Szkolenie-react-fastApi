@@ -1,9 +1,20 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  async rewrites() {
+    return [
+      {
+        source: "/o-nas",
+        destination: "/about",
+      },
+      {
+        source: "/kontakt",
+        destination: "/contact",
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {
