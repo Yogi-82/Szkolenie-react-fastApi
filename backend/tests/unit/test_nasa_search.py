@@ -10,7 +10,7 @@ import pytest
 # Importuje wyjątek HTTPException z FastAPI do weryfikacji kodów błędów.
 from fastapi import HTTPException
 
-# Importuje wyjątek ValidationError z Pydantic do testów modelu NasaImage.
+# Importuje wyjątek ValidationError z Pydantic do testów modeli Pydantic.
 from pydantic import ValidationError
 
 # Importuje GreetingController do sprawdzenia rozdzielności klas Singleton.
@@ -22,11 +22,14 @@ from app.controllers.nasa_controller import NasaController
 # Importuje klasę Singleton do czyszczenia bufora instancji przed testem.
 from app.controllers.singleton import Singleton
 
-# Importuje model NasaImage do weryfikacji schematu odpowiedzi JSON.
+# Importuje modele NasaArticle oraz NasaArticles do weryfikacji artykułów.
+from app.models.nasa_article import NasaArticle, NasaArticles
+
+# Importuje model NasaImage do weryfikacji schematu pojedynczego zdjęcia.
 from app.models.nasa_image import NasaImage
 
-# Importuje funkcję widoku search_nasa_image do testu delegacji zapytania.
-from app.views.nasa_view import search_nasa_image
+# Importuje funkcje widoku NASA do przetestowania delegacji zapytań.
+from app.views.nasa_view import list_nasa_articles, search_nasa_image
 
 
 # Definiuje klasę pomocniczą udającą odpowiedź httpx.Response w testach.
@@ -67,6 +70,56 @@ def test_nasa_image_model_holds_url() -> None:
     }
 
 
+# Sprawdza pełną serializację bogatego modelu NasaArticle oraz NasaArticles.
+def test_nasa_article_models_hold_extended_fields() -> None:
+    # Tworzy przykładowy artykuł ze wszystkimi metadanymi z kolekcji NASA.
+    article = NasaArticle(
+        nasa_id="PIA06909",
+        title="Supernova",
+        description="Kepler remnant",
+        date_created="2004-10-06",
+        center="JPL",
+        creator="NASA/ESA",
+        location="Hubble",
+        keywords=["Supernova", "Hubble"],
+        image_url="https://images-assets.nasa.gov/sn_med.jpg",
+        full_image_url="https://images-assets.nasa.gov/sn_orig.jpg",
+        asset_manifest_url="https://images-assets.nasa.gov/collection.json",
+    )
+    # Opakowuje artykuł wraz z metadanymi paginacji w model NasaArticles.
+    wrapper = NasaArticles(
+        total_hits=42,
+        page=2,
+        has_prev=True,
+        has_next=True,
+        articles=[article],
+    )
+    # Potwierdza dokładną postać słownika odpowiedzi JSON.
+    assert wrapper.model_dump() == {
+        "total_hits": 42,
+        "page": 2,
+        "has_prev": True,
+        "has_next": True,
+        "articles": [
+            {
+                "nasa_id": "PIA06909",
+                "title": "Supernova",
+                "description": "Kepler remnant",
+                "date_created": "2004-10-06",
+                "center": "JPL",
+                "creator": "NASA/ESA",
+                "location": "Hubble",
+                "keywords": ["Supernova", "Hubble"],
+                "image_url": "https://images-assets.nasa.gov/sn_med.jpg",
+                "full_image_url": "https://images-assets.nasa.gov/sn_orig.jpg",
+                "asset_manifest_url": (
+                    "https://images-assets.nasa.gov/collection.json"
+                ),
+            }
+        ],
+    }
+
+
 # Sprawdza, czy model NasaImage wymaga podania pola image_url.
 def test_nasa_image_model_requires_url() -> None:
     # Oczekuje wyjątku ValidationError przy braku wymaganego argumentu.
@@ -91,12 +144,12 @@ def test_nasa_controller_is_singleton() -> None:
     assert first is not GreetingController()
 
 
-# Sprawdza przekazanie poprawnego URL, parametru q oraz limitu czasu do httpx.
+# Sprawdza przekazanie URL, parametrów q i page oraz limitu czasu do httpx.
 def test_fetch_payload_passes_expected_request_arguments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Tworzy słownik do przechwycenia argumentów przekazanych do httpx.get.
-    captured: dict[str, Any] = {}
+    # Tworzy listę przechwytującą kolejne wywołania funkcji httpx.get.
+    calls: list[dict[str, Any]] = []
     # Definiuje przykładową pustą kolekcję zwracaną przez udawane API NASA.
     expected_payload = {"collection": {"items": []}}
     # Tworzy obiekt DummyResponse z przygotowanym słownikiem odpowiedzi.
@@ -104,28 +157,33 @@ def test_fetch_payload_passes_expected_request_arguments(
 
     # Definiuje funkcję zastępującą httpx.get i zapisującą jej argumenty.
     def fake_get(url: str, **kwargs: Any) -> DummyResponse:
-        # Zapisuje przekazany adres URL zapytania.
-        captured["url"] = url
-        # Zapisuje nazwane argumenty wywołania (params oraz timeout).
-        captured["kwargs"] = kwargs
+        # Dopisuje adres URL oraz argumenty nazwane do listy wywołań.
+        calls.append({"url": url, "kwargs": kwargs})
         # Zwraca przygotowaną odpowiedź testową.
         return dummy
 
     # Podmienia funkcję httpx.get na fake_get na czas trwania testu.
     monkeypatch.setattr(httpx, "get", fake_get)
-    # Wywołuje pobieranie danych dla przykładowego hasła Supernova.
-    result = NasaController().fetch_payload("Supernova")
-    # Potwierdza użycie dokładnego adresu wyszukiwarki NASA API.
-    assert captured["url"] == "https://images-api.nasa.gov/search"
-    # Potwierdza przekazanie parametru q oraz limitu czasu 10 sekund.
-    assert captured["kwargs"] == {
-        "params": {"q": "Supernova"},
-        "timeout": 10.0,
+    # Wywołuje pobieranie z domyślnym numerem strony (page=1).
+    result_default = NasaController().fetch_payload("Supernova")
+    # Wywołuje pobieranie z jawnie podanym numerem strony (page=3).
+    result_paged = NasaController().fetch_payload("Mars", page=3)
+    # Potwierdza parametry pierwszego wywołania z domyślną stroną 1.
+    assert calls[0] == {
+        "url": "https://images-api.nasa.gov/search",
+        "kwargs": {"params": {"q": "Supernova", "page": 1}, "timeout": 10.0},
+    }
+    # Potwierdza parametry drugiego wywołania ze stroną 3.
+    assert calls[1] == {
+        "url": "https://images-api.nasa.gov/search",
+        "kwargs": {"params": {"q": "Mars", "page": 3}, "timeout": 10.0},
     }
     # Potwierdza wywołanie metody raise_for_status na odpowiedzi HTTP.
     assert dummy.status_checked is True
-    # Potwierdza zwrócenie sparsowanego słownika JSON.
-    assert result == expected_payload
+    # Potwierdza zwrócenie sparsowanego słownika JSON w obu wywołaniach.
+    assert result_default == expected_payload
+    # Potwierdza identyczny słownik dla wywołania stronicowanego.
+    assert result_paged == expected_payload
 
 
 # Sprawdza zamianę błędu httpx.HTTPError na wyjątek HTTPException 502.
@@ -146,15 +204,27 @@ def test_fetch_payload_raises_502_on_http_error(
     assert exc_info.value.detail == "NASA API error"
 
 
-# Sprawdza przechodzenie po zagnieżdżonych kolekcjach i pomijanie wideo.
-def test_extract_image_url_reads_nested_collections() -> None:
-    # Definiuje oczekiwany bezpośredni link do zdjęcia z poprawnego wpisu.
-    expected_url = (
-        "https://images-assets.nasa.gov/image/PIA06909/PIA06909~medium.jpg"
-    )
-    # Buduje zagnieżdżoną strukturę JSON testującą wszystkie gałęzie warunków.
+# Sprawdza pełną ekstrakcję metadanych, rozdzielczości, paginacji i limitu 12.
+def test_build_articles_response_extracts_all_nested_data() -> None:
+    # Definiuje adres podglądu pierwszego poprawnego zdjęcia.
+    med_url = "https://images-assets.nasa.gov/PIA06909~medium.jpg"
+    # Definiuje adres pełnej rozdzielczości canonical pierwszego zdjęcia.
+    orig_url = "https://images-assets.nasa.gov/PIA06909~orig.jpg"
+    # Tworzy 11 dodatkowych elementów (łącznie 13 poprawnych, limit wynosi 12).
+    extra_items = [
+        {
+            "data": [{"media_type": "image"}],
+            "links": [
+                {"render": "image", "href": f"https://img.nasa/{idx}.jpg"}
+            ],
+        }
+        for idx in range(11)
+    ]
+    # Buduje bogaty słownik kolekcji NASA testujący wszystkie gałęzie logiki.
     payload: dict[str, Any] = {
         "collection": {
+            "metadata": {"total_hits": 250},
+            "links": [{"rel": "prev"}, {"rel": "next"}],
             "items": [
                 {},
                 {
@@ -165,20 +235,115 @@ def test_extract_image_url_reads_nested_collections() -> None:
                 },
                 {"data": [{"media_type": "image"}]},
                 {
-                    "data": [{}, {"media_type": "image"}],
+                    "href": "https://images-assets.nasa.gov/manifest.json",
+                    "data": [
+                        {},
+                        {
+                            "media_type": "image",
+                            "nasa_id": "PIA06909",
+                            "title": "Kepler Supernova",
+                            "description": "Hubble observation",
+                            "date_created": "2004-10-06T18:03:38Z",
+                            "center": "JPL",
+                            "photographer": "Hubble Team",
+                            "location": "Deep Space",
+                            "keywords": ["Supernova", "Kepler"],
+                        },
+                    ],
                     "links": [
                         {"rel": "captions", "href": "https://bad/caps.vtt"},
                         {"render": "image", "href": ""},
-                        {"render": "image", "href": expected_url},
+                        {"render": "image", "href": med_url},
+                        {"rel": "canonical", "href": ""},
+                        {"rel": "canonical", "href": orig_url},
                     ],
                 },
+                {
+                    "data": [
+                        {
+                            "media_type": "image",
+                            "secondary_creator": "ESA/Webb",
+                        }
+                    ],
+                    "links": [
+                        {"render": "image", "href": "https://img.nasa/eb.jpg"}
+                    ],
+                },
+                *extra_items,
+            ],
+        }
+    }
+    # Buduje pełną odpowiedź artykułów dla strony numer 2.
+    response = NasaController().build_articles_response(payload, page=2)
+    # Potwierdza odczytanie łącznej liczby wyników z collection.metadata.
+    assert response.total_hits == 250
+    # Potwierdza przekazanie numeru bieżącej strony.
+    assert response.page == 2
+    # Potwierdza wykrycie linku poprzedniej strony w collection.links.
+    assert response.has_prev is True
+    # Potwierdza wykrycie linku następnej strony w collection.links.
+    assert response.has_next is True
+    # Potwierdza ograniczenie listy artykułów do maksymalnie 12 elementów.
+    assert len(response.articles) == 12
+    # Potwierdza wszystkie pola pierwszego artykułu wraz z pełną jakością.
+    assert response.articles[0] == NasaArticle(
+        nasa_id="PIA06909",
+        title="Kepler Supernova",
+        description="Hubble observation",
+        date_created="2004-10-06",
+        center="JPL",
+        creator="Hubble Team",
+        location="Deep Space",
+        keywords=["Supernova", "Kepler"],
+        image_url=med_url,
+        full_image_url=orig_url,
+        asset_manifest_url="https://images-assets.nasa.gov/manifest.json",
+    )
+    # Potwierdza użycie secondary_creator oraz fallbacku full_image_url.
+    assert response.articles[1] == NasaArticle(
+        nasa_id="",
+        title="",
+        description="",
+        date_created="",
+        center="",
+        creator="ESA/Webb",
+        location="",
+        keywords=[],
+        image_url="https://img.nasa/eb.jpg",
+        full_image_url="https://img.nasa/eb.jpg",
+        asset_manifest_url="",
+    )
+    # Potwierdza puste wartości domyślne dla minimalnego elementu obrazu.
+    assert response.articles[2].creator == ""
+    # Potwierdza, że extract_image_url zwraca adres pierwszego artykułu.
+    assert NasaController().extract_image_url(payload) == med_url
+
+
+# Sprawdza domyślne wartości paginacji, gdy brak metadata oraz links kolekcji.
+def test_build_articles_response_defaults_collection_meta() -> None:
+    # Definiuje minimalną kolekcję bez kluczy metadata oraz links.
+    payload: dict[str, Any] = {
+        "collection": {
+            "items": [
+                {
+                    "data": [{"media_type": "image"}],
+                    "links": [
+                        {"render": "image", "href": "https://img.nasa/1.jpg"}
+                    ],
+                }
             ]
         }
     }
-    # Wyciąga adres zdjęcia za pomocą metody extract_image_url.
-    result = NasaController().extract_image_url(payload)
-    # Potwierdza zwrócenie właściwego linku do pliku graficznego.
-    assert result == expected_url
+    # Wywołuje budowanie odpowiedzi z domyślnym numerem strony.
+    response = NasaController().build_articles_response(payload)
+    # Potwierdza wartość domyślną 0 dla brakującego pola total_hits.
+    assert response.total_hits == 0
+    # Potwierdza domyślny numer strony równy 1.
+    assert response.page == 1
+    # Potwierdza brak poprzedniej strony, gdy brak collection.links.
+    assert response.has_prev is False
+    # Potwierdza brak następnej strony, gdy brak collection.links.
+    assert response.has_next is False
 
 
 # Sprawdza zgłoszenie błędu 404 dla pustych lub niepełnych kolekcji JSON.
@@ -205,33 +370,49 @@ def test_extract_image_url_raises_404_when_not_found(
     assert exc_info.value.detail == "Image not found"
 
 
-# Sprawdza, czy widok search_nasa_image przekazuje hasło do kontrolera.
-def test_search_nasa_image_view_delegates_query(
+# Sprawdza, czy widoki NASA poprawnie delegują parametry q oraz page.
+def test_nasa_views_delegate_query_and_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Podmienia metodę fetch_payload, aby zwracała testową kolekcję dla hasła.
+    # Podmienia metodę fetch_payload, aby kodowała hasło i stronę w danych.
     monkeypatch.setattr(
         NasaController,
         "fetch_payload",
-        lambda self, q: {
+        lambda self, q, page=1: {
             "collection": {
+                "metadata": {"total_hits": 10},
                 "items": [
                     {
-                        "data": [{"media_type": "image"}],
+                        "data": [
+                            {
+                                "media_type": "image",
+                                "nasa_id": f"{q}-{page}",
+                            }
+                        ],
                         "links": [
                             {
                                 "render": "image",
-                                "href": f"https://img.nasa/{q}.jpg",
+                                "href": f"https://img.nasa/{q}-{page}.jpg",
                             }
                         ],
                     }
-                ]
+                ],
             }
         },
     )
-    # Wywołuje funkcję widoku bezpośrednio dla hasła Mars.
-    result = search_nasa_image(q="Mars")
-    # Potwierdza, że wynik jest obiektem modelu NasaImage.
-    assert isinstance(result, NasaImage)
-    # Potwierdza, że zwrócony link odpowiada wyszukiwanemu hasłu Mars.
-    assert result.image_url == "https://img.nasa/Mars.jpg"
+    # Wywołuje widok pojedynczego zdjęcia bezpośrednio dla hasła Mars.
+    image_result = search_nasa_image(q="Mars")
+    # Wywołuje widok artykułów z domyślną stroną 1.
+    default_articles = list_nasa_articles(q="Mars")
+    # Wywołuje widok artykułów z jawnie podaną stroną 4.
+    paged_articles = list_nasa_articles(q="Mars", page=4)
+    # Potwierdza poprawny link zdjęcia z domyślnej strony 1.
+    assert image_result == NasaImage(image_url="https://img.nasa/Mars-1.jpg")
+    # Potwierdza domyślną stronę 1 przekazaną przez widok list_nasa_articles.
+    assert default_articles.page == 1
+    # Potwierdza identyfikator wygenerowany dla domyślnej strony 1.
+    assert default_articles.articles[0].nasa_id == "Mars-1"
+    # Potwierdza przekazanie strony 4 do kontrolera i modelu odpowiedzi.
+    assert paged_articles.page == 4
+    # Potwierdza identyfikator wygenerowany dla strony 4.
+    assert paged_articles.articles[0].nasa_id == "Mars-4"

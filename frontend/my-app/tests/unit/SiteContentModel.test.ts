@@ -20,7 +20,7 @@ describe("SiteContentModel", () => {
     expect(first).not.toBe(second);
   });
 
-  it("returns site brand and navigation links", () => {
+  it("returns site brand and navigation links including NASA", () => {
     const model = SiteContentModel.getInstance();
     const layout = model.getLayoutContent();
 
@@ -34,6 +34,7 @@ describe("SiteContentModel", () => {
         { label: "Start", href: "/" },
         { label: "O nas", href: "/o-nas" },
         { label: "Kontakt", href: "/kontakt" },
+        { label: "NASA", href: "/nasa" },
       ],
     });
   });
@@ -153,6 +154,49 @@ describe("SiteContentModel", () => {
           value: "Poniedziałek – Piątek, 9:00 – 17:00",
         },
       ],
+      backAction: {
+        label: "Strona główna",
+        href: "/",
+        variant: "secondary",
+        external: false,
+      },
+    });
+  });
+
+  it("returns NASA page content with Polish UI labels, pagination, and modal configuration", () => {
+    const model = SiteContentModel.getInstance();
+    const nasa = model.getNasaContent();
+
+    expect(nasa).toEqual({
+      metadataTitle: "NASA",
+      metadataDescription:
+        "Przeglądaj artykuły naukowe i zdjęcia kosmosu pobierane z API NASA.",
+      badgeLabel: "Archiwum Kosmosu",
+      routeTag: "/nasa",
+      heading: "Artykuły i zdjęcia z archiwum NASA.",
+      description:
+        "Wyszukuj publikacje z bazy NASA, filtruj po tagach, czytaj pełne opisy odkryć i oglądaj zdjęcia w oryginalnej rozdzielczości.",
+      defaultQuery: "Supernova",
+      searchInputLabel: "Hasło wyszukiwania NASA",
+      searchPlaceholder: "Wpisz hasło, np. Supernova, Mars, Apollo...",
+      searchButtonLabel: "Szukaj",
+      loadingMessage: "Ładowanie materiałów z NASA...",
+      emptyErrorMessage: "Nie znaleziono artykułów dla podanego hasła.",
+      totalHitsLabel: "Znalezionych publikacji",
+      pageLabel: "Strona",
+      prevPageLabel: "Poprzednia strona",
+      nextPageLabel: "Następna strona",
+      readArticleButtonLabel: "Czytaj artykuł",
+      viewPhotoButtonLabel: "Zobacz zdjęcie",
+      modalLabels: {
+        articleBadge: "Artykuł NASA",
+        photoBadge: "Zdjęcie w pełnej jakości",
+        closeLabel: "Zamknij",
+        centerPrefix: "Ośrodek",
+        creatorPrefix: "Autor",
+        locationPrefix: "Lokalizacja",
+        manifestLinkLabel: "Manifest zasobu JSON",
+      },
       backAction: {
         label: "Strona główna",
         href: "/",

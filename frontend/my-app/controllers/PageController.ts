@@ -5,6 +5,7 @@ import type {
   ContactPageContent,
   HomePageContent,
   LayoutContent,
+  NasaPageContent,
   SiteContentRepository,
 } from "@/models/types";
 
@@ -56,6 +57,14 @@ export class PageController {
     };
   }
 
+  public getNasaMetadata(): Metadata {
+    const nasa = this.repository.getNasaContent();
+    return {
+      title: nasa.metadataTitle,
+      description: nasa.metadataDescription,
+    };
+  }
+
   public getLayoutViewModel(): LayoutContent {
     return this.repository.getLayoutContent();
   }
@@ -70,5 +79,9 @@ export class PageController {
 
   public getContactViewModel(): ContactPageContent {
     return this.repository.getContactContent();
+  }
+
+  public getNasaViewModel(): NasaPageContent {
+    return this.repository.getNasaContent();
   }
 }

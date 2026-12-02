@@ -9,6 +9,7 @@ const config = {
   coverageProvider: "v8",
   testEnvironment: "jsdom",
   setupFilesAfterEnv: ["<rootDir>/jest.setup.ts"],
+  modulePathIgnorePatterns: ["<rootDir>/.stryker-tmp", "<rootDir>/stryker-tmp"],
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/$1",
   },

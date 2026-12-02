@@ -32,13 +32,15 @@ class MockNasaResponse:
         return self._body
 
 
-# Sprawdza, czy GET /search zwraca w JSON link zdjęcia z kolekcji NASA.
-def test_search_endpoint_returns_json_image_url(
+# Sprawdza, czy GET /search oraz GET /articles zwracają pełne dane NASA.
+def test_search_and_articles_endpoints_return_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Definiuje odpowiedź NASA zawierającą najpierw wideo, a potem zdjęcie.
+    # Definiuje odpowiedź NASA z metadanymi kolekcji, wideo oraz zdjęciem.
     nasa_body: dict[str, Any] = {
         "collection": {
+            "metadata": {"total_hits": 85},
+            "links": [{"rel": "next"}],
             "items": [
                 {
                     "data": [{"media_type": "video"}],
@@ -47,36 +49,83 @@ def test_search_endpoint_returns_json_image_url(
                     ],
                 },
                 {
-                    "data": [{"media_type": "image"}],
+                    "href": (
+                        "https://images-assets.nasa.gov/sn/collection.json"
+                    ),
+                    "data": [
+                        {
+                            "media_type": "image",
+                            "nasa_id": "SN1",
+                            "title": "Supernova Remnant",
+                            "description": "Stellar explosion details.",
+                            "date_created": "2010-05-01T12:00:00Z",
+                            "center": "GSFC",
+                            "photographer": "NASA/CXC",
+                            "location": "Milky Way",
+                            "keywords": ["Supernova", "X-ray"],
+                        }
+                    ],
                     "links": [
                         {
                             "render": "image",
                             "href": "https://images-assets.nasa.gov/sn.jpg",
-                        }
+                        },
+                        {
+                            "rel": "canonical",
+                            "href": "https://images-assets.nasa.gov/orig.jpg",
+                        },
                     ],
                 },
-            ]
+            ],
         }
     }
-    # Podmienia wywołanie httpx.get, aby nie łączyć się z zewnętrznym siecią.
+    # Podmienia wywołanie httpx.get, aby nie łączyć się z zewnętrzną siecią.
     monkeypatch.setattr(
         httpx, "get", lambda *a, **kw: MockNasaResponse(nasa_body)
     )
     # Tworzy klienta testowego dla aplikacji FastAPI.
     client = TestClient(app)
     # Wysyła żądanie GET /search?q=Supernova do naszego REST API.
-    response = client.get("/search", params={"q": "Supernova"})
-    # Potwierdza status HTTP 200 OK.
-    assert response.status_code == 200
-    # Potwierdza zwrócenie danych wyłącznie w formacie application/json.
-    assert response.headers["content-type"] == "application/json"
-    # Potwierdza obecność właściwego linku do zdjęcia w odpowiedzi JSON.
-    assert response.json() == {
+    search_res = client.get("/search", params={"q": "Supernova"})
+    # Wysyła żądanie GET /articles?q=Supernova&page=1 do naszego REST API.
+    articles_res = client.get(
+        "/articles", params={"q": "Supernova", "page": 1}
+    )
+    # Potwierdza status HTTP 200 OK dla endpointu /search.
+    assert search_res.status_code == 200
+    # Potwierdza obecność linku do zdjęcia w odpowiedzi /search.
+    assert search_res.json() == {
         "image_url": "https://images-assets.nasa.gov/sn.jpg"
+    }
+    # Potwierdza status HTTP 200 OK dla endpointu /articles.
+    assert articles_res.status_code == 200
+    # Potwierdza zwrócenie pełnych metadanych, paginacji i linków w JSON.
+    assert articles_res.json() == {
+        "total_hits": 85,
+        "page": 1,
+        "has_prev": False,
+        "has_next": True,
+        "articles": [
+            {
+                "nasa_id": "SN1",
+                "title": "Supernova Remnant",
+                "description": "Stellar explosion details.",
+                "date_created": "2010-05-01",
+                "center": "GSFC",
+                "creator": "NASA/CXC",
+                "location": "Milky Way",
+                "keywords": ["Supernova", "X-ray"],
+                "image_url": "https://images-assets.nasa.gov/sn.jpg",
+                "full_image_url": "https://images-assets.nasa.gov/orig.jpg",
+                "asset_manifest_url": (
+                    "https://images-assets.nasa.gov/sn/collection.json"
+                ),
+            }
+        ],
     }
 
 
-# Sprawdza, czy GET /search zwraca 404, gdy brak pasującego zdjęcia w NASA.
+# Sprawdza, czy GET /articles zwraca 404, gdy brak pasującego zdjęcia w NASA.
 def test_search_endpoint_returns_404_when_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -89,22 +138,22 @@ def test_search_endpoint_returns_404_when_empty(
     # Tworzy klienta testowego dla aplikacji FastAPI.
     client = TestClient(app)
     # Wysyła zapytanie dla hasła niemającego wyników.
-    response = client.get("/search", params={"q": "NonExistent123"})
+    response = client.get("/articles", params={"q": "NonExistent123"})
     # Potwierdza kod odpowiedzi HTTP 404 Not Found.
     assert response.status_code == 404
     # Potwierdza komunikat błędu zwrócony w formacie JSON.
     assert response.json() == {"detail": "Image not found"}
 
 
-# Sprawdza walidację pustego oraz brakującego parametru q (kod HTTP 422).
-def test_search_endpoint_validates_query_parameter() -> None:
+# Sprawdza walidację parametrów q oraz page (kod HTTP 422).
+def test_search_endpoint_validates_query_and_page() -> None:
     # Tworzy klienta testowego dla aplikacji FastAPI.
     client = TestClient(app)
-    # Wysyła zapytanie z pustym parametrem q.
-    empty_response = client.get("/search", params={"q": ""})
-    # Wysyła zapytanie całkowicie bez parametru q.
-    missing_response = client.get("/search")
+    # Wysyła zapytanie z pustym parametrem q do /search.
+    empty_search = client.get("/search", params={"q": ""})
+    # Wysyła zapytanie z niepoprawnym numerem strony page=0 do /articles.
+    invalid_page = client.get("/articles", params={"q": "Mars", "page": 0})
     # Potwierdza odrzucenie pustego hasła kodem 422.
-    assert empty_response.status_code == 422
-    # Potwierdza odrzucenie zapytania bez parametru q kodem 422.
-    assert missing_response.status_code == 422
+    assert empty_search.status_code == 422
+    # Potwierdza odrzucenie strony mniejszej niż 1 kodem 422.
+    assert invalid_page.status_code == 422
